@@ -58,10 +58,8 @@ class BoardRecognizer(private val templates: RankTemplates) {
         const val FLIP_X = 610f   // « 翻牌按钮
         const val FLIP_Y = 1816f
 
-        /** 判断卡片是否存在的饱和度阈值（HSV S，0~255） */
-        const val CARD_SAT_MAX = 30
-        /** 判断亮牌(可点)的底色灰度阈值 */
-        const val LIGHT_BG_MIN = 200
+        /** 青色棋盘像素占比超过这个值 -> 判为空位（有牌 ≤0.09，空位 ≥0.49） */
+        const val CYAN_EMPTY_RATIO = 0.25f
     }
 
     /** 可点牌的点击坐标比例（外部用） */
@@ -76,12 +74,13 @@ class BoardRecognizer(private val templates: RankTemplates) {
         val sx = w / DESIGN_W
         val sy = h / DESIGN_H
 
-        // 一次性把整张图转成灰度 + 饱和度数组，避免多次 getPixels
+        // 一次性把整张图转成灰度 + 饱和度 + 色相数组，避免多次 getPixels
         val np = w * h
         val px = IntArray(np)
         bmp.getPixels(px, 0, w, 0, 0, w, h)
         val gray = FloatArray(np)
         val sat = FloatArray(np)
+        val hue = FloatArray(np)
         for (i in 0 until np) {
             val c = px[i]
             val r = (c shr 16) and 0xFF
@@ -90,7 +89,15 @@ class BoardRecognizer(private val templates: RankTemplates) {
             gray[i] = 0.299f * r + 0.587f * g + 0.114f * b
             val mx = maxOf(r, g, b)
             val mn = minOf(r, g, b)
-            sat[i] = if (mx == 0) 0f else ((mx - mn) * 255f / mx)
+            val delta = mx - mn
+            sat[i] = if (mx == 0) 0f else (delta * 255f / mx)
+            // 色相: OpenCV 同口径, 范围 0..180
+            hue[i] = when {
+                delta == 0 -> 0f
+                mx == r -> (60f * ((g - b).toFloat() / delta) + 360f) % 360f / 2f
+                mx == g -> (60f * ((b - r).toFloat() / delta) + 120f) / 2f
+                else -> (60f * ((r - g).toFloat() / delta) + 240f) / 2f
+            }
         }
 
         val cards = ArrayList<CardSlot>(28)
@@ -98,7 +105,7 @@ class BoardRecognizer(private val templates: RankTemplates) {
             for (i in 0 until r) {
                 val cx = CX0 + (i - (r - 1) / 2f) * DX
                 val cy = Y0 + (r - 1) * DY
-                val (rank, clickable, present) = recognizeAt(gray, sat, w, h, cx, cy, sx, sy)
+                val (rank, clickable, present) = recognizeAt(gray, sat, hue, w, h, cx, cy, sx, sy)
                 cards.add(
                     CardSlot(
                         row = r, idx = i, rank = rank, clickable = clickable, present = present,
@@ -115,8 +122,8 @@ class BoardRecognizer(private val templates: RankTemplates) {
         cards.addAll(resolved)
 
         // 底部牌堆
-        val (lr, lp, _) = recognizeAt(gray, sat, w, h, LEFT_X, STOCK_Y, sx, sy)
-        val (rr, rp, _) = recognizeAt(gray, sat, w, h, STOCK_X, STOCK_Y, sx, sy)
+        val (lr, lp, _) = recognizeAt(gray, sat, hue, w, h, LEFT_X, STOCK_Y, sx, sy)
+        val (rr, rp, _) = recognizeAt(gray, sat, hue, w, h, STOCK_X, STOCK_Y, sx, sy)
         val stock = StockState(
             leftRank = if (lp) lr else -1,
             leftPresent = lp,
@@ -127,9 +134,12 @@ class BoardRecognizer(private val templates: RankTemplates) {
         val presentCount = cards.count { it.present }
         val clickableCards = cards.filter { it.present && it.clickable }
         val summary = buildString {
-            append("牌 ${presentCount}/28  可点 ${clickableCards.size}  ")
-            append("底[${clickableCards.filter { it.row == 7 }.joinToString { templates.symbol(it.rank) }}]  ")
-            append("翻牌:${if (stock.leftPresent) templates.symbol(stock.leftRank) else "空"}/")
+            append("牌 ${presentCount}/28  可点 ${clickableCards.size}\n")
+            append("可点: ")
+            append(clickableCards.joinToString(" ") { "${templates.symbol(it.rank)}@${it.row}.${it.idx}" })
+            append("\n翻牌: ")
+            append(if (stock.leftPresent) templates.symbol(stock.leftRank) else "空")
+            append(" / 牌堆顶 ")
             append(if (stock.rightPresent) templates.symbol(stock.rightRank) else "空")
         }
         return BoardState(cards, stock, summary)
@@ -163,39 +173,50 @@ class BoardRecognizer(private val templates: RankTemplates) {
      * 返回 Triple(rank, clickable, present)
      */
     private fun recognizeAt(
-        gray: FloatArray, sat: FloatArray, w: Int, h: Int,
+        gray: FloatArray, sat: FloatArray, hue: FloatArray, w: Int, h: Int,
         designCx: Float, designCy: Float, sx: Float, sy: Float,
     ): Triple<Int, Boolean, Boolean> {
         val cx = designCx * sx
         val cy = designCy * sy
 
-        // ① 切点数小图。点数区在牌左上角，是纯底色，不含有底行那种彩色漩涡。
-        //    用它的「饱和度中位数」判有没有牌：牌=低饱和(青灰/米白)，空位=青色棋盘高饱和。
+        // ① 判有没有牌：取整个露出牌位的矩形（宽90高120），统计「青色棋盘」像素占比。
+        //    牌面几乎不含青色(实测≤0.09)，空位露出大片青色棋盘(实测0.49~0.74)。
+        //    阈值 0.25，余量很大。比之前的饱和度判据可靠得多。
+        val boxX0 = (cx - 45 * sx).toInt()
+        val boxY0 = (cy - 60 * sy).toInt()
+        val boxW = maxOf(1, (90 * sx).toInt())
+        val boxH = maxOf(1, (120 * sy).toInt())
+        var cyanCnt = 0
+        var boxCnt = 0
+        for (yy in boxY0 until boxY0 + boxH) {
+            if (yy !in 0 until h) continue
+            for (xx in boxX0 until boxX0 + boxW) {
+                if (xx !in 0 until w) continue
+                val idx2 = yy * w + xx
+                // 青色: H≈80~105(OpenCV口径), S>40
+                if (hue[idx2] in 80f..105f && sat[idx2] > 40f) cyanCnt++
+                boxCnt++
+            }
+        }
+        val cyanRatio = if (boxCnt > 0) cyanCnt.toFloat() / boxCnt else 1f
+        if (cyanRatio > CYAN_EMPTY_RATIO) {
+            return Triple(-1, false, false) // 空位
+        }
+
+        // ② 切点数小图(牌左上角) -> 墨量 -> 识别。可点性后面用拓扑规则重算，这里先占位。
         val x0 = (cx + RX * sx).toInt()
         val y0 = (cy + RY * sy).toInt()
         val sampleW = (RW * sx).toInt()
         val sampleH = (RH * sy).toInt()
         val grayPatch = FloatArray(templates.tw * templates.th)
-        val satPatch = FloatArray(templates.tw * templates.th)
         var idx = 0
         for (yy in 0 until templates.th) {
             val py = y0 + (yy * sampleH / templates.th)
             for (xx in 0 until templates.tw) {
                 val px2 = x0 + (xx * sampleW / templates.tw)
-                val inBounds = py in 0 until h && px2 in 0 until w
-                grayPatch[idx] = if (inBounds) gray[py * w + px2] else 255f
-                satPatch[idx] = if (inBounds) sat[py * w + px2] else 255f
-                idx++
+                grayPatch[idx++] = if (py in 0 until h && px2 in 0 until w) gray[py * w + px2] else 255f
             }
         }
-        val satSorted = satPatch.clone()
-        java.util.Arrays.sort(satSorted)
-        val medianSat = satSorted[satSorted.size / 2]
-        if (medianSat > CARD_SAT_MAX) {
-            return Triple(-1, false, false) // 空位
-        }
-
-        // ② 点数小图 -> 墨量 -> 识别。可点性后面用拓扑规则重算，这里先给个占位。
         val ink = templates.toInk(grayPatch, templates.tw, templates.th, normalized = true)
         val rank = templates.recognize(ink)
         return Triple(rank, false, true)
