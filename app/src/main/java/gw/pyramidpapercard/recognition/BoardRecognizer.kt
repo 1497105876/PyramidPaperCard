@@ -152,8 +152,8 @@ class BoardRecognizer(private val templates: RankTemplates) {
             rightPresent = rrStock.present,
         )
 
-        val screen = UiDetector.detect(gray, sat, hue, w, h, sx, sy)
         val presentCount = cards.count { it.present }
+        val screen = UiDetector.detect(gray, sat, hue, w, h, sx, sy, presentCount)
         val clickableCards = cards.filter { it.present && it.clickable }
         val summary = buildString {
             append("[${screen.name}] ")

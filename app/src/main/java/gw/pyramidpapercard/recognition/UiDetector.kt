@@ -54,42 +54,60 @@ object UiDetector {
         return if (tot > 0) cnt.toFloat() / tot else 0f
     }
 
-    /** 区域内亮度>阈值的像素占比 */
-    private fun brightRatio(
+    /** 区域内亮度的中位数（用256桶直方图，快） */
+    private fun medianBrightness(
         gray: FloatArray, w: Int, h: Int, sx: Float, sy: Float,
-        x0: Float, x1: Float, y0: Float, y1: Float, th: Float,
+        x0: Float, x1: Float, y0: Float, y1: Float,
     ): Float {
         val ax0 = (x0 * sx).toInt(); val ax1 = (x1 * sx).toInt()
         val ay0 = (y0 * sy).toInt(); val ay1 = (y1 * sy).toInt()
-        var cnt = 0; var tot = 0
+        val hist = IntArray(256)
+        var tot = 0
         for (yy in ay0 until ay1) {
             if (yy !in 0 until h) continue
             for (xx in ax0 until ax1) {
                 if (xx !in 0 until w) continue
-                if (gray[yy * w + xx] > th) cnt++
+                val v = gray[yy * w + xx].toInt().coerceIn(0, 255)
+                hist[v]++
                 tot++
             }
         }
-        return if (tot > 0) cnt.toFloat() / tot else 0f
+        if (tot == 0) return 0f
+        val half = tot / 2
+        var acc = 0
+        for (i in 0 until 256) {
+            acc += hist[i]
+            if (acc >= half) return i.toFloat()
+        }
+        return 255f
     }
 
-    fun detect(gray: FloatArray, sat: FloatArray, hue: FloatArray, w: Int, h: Int, sx: Float, sy: Float): ScreenKind {
-        // ① 弹窗：绿「是」+ 粉「否」**同时**高占比才算（牌局底行的红桃牌也是粉色，
-        //    单看粉色会误判；实测弹窗 绿0.75/粉0.43，其它界面至少一个为 0）
+    /**
+     * 界面识别。核心判据是「按钮行（y1830~1960）的亮度中位数」——主页/关卡页那里有
+     * 大按钮(白底，中位 176~180)，牌局那里是牌库下方的暗背景(中位 123)，胜利页更暗(71)。
+     *
+     * 不能用「识别出的牌数」判：主页/关卡页中间那张牌堆装饰图案也会被认成 8~12 张假牌；
+     * 也不能用「中心白占比」：牌局玩到后期剩下的牌集中在中间，会被误判成主页。
+     */
+    fun detect(
+        gray: FloatArray, sat: FloatArray, hue: FloatArray, w: Int, h: Int,
+        sx: Float, sy: Float, presentCount: Int,
+    ): ScreenKind {
+        // ① 弹窗优先级最高（覆盖在牌局上）：绿「是」+ 粉「否」同时高占比。
+        //    实测弹窗 绿0.75/粉0.43，其它界面至少一个为 0。
         val green = ratio(gray, sat, hue, w, h, sx, sy, 380f, 495f, 1420f, 1535f, 25f, 55f, 15f, 150f)
         val pink = ratio(gray, sat, hue, w, h, sx, sy, 700f, 815f, 1440f, 1550f, 160f, 180f, 35f, 150f)
         if (green > 0.35f && pink > 0.3f) return ScreenKind.CONFIRM
 
-        // ② 主页/关卡页：顶行牌堆图案 + 中心白（灰度阈值 170 实测：主页 0.61/0.74、胜利 0.00/0.18、牌局 0.46/0.25）
-        val topBright = brightRatio(gray, w, h, sx, sy, 520f, 710f, 830f, 940f, 170f)
-        val centerBright = brightRatio(gray, w, h, sx, sy, 300f, 920f, 1150f, 1400f, 170f)
-        if (topBright > 0.4f && centerBright > 0.5f) {
-            val orange = ratio(gray, sat, hue, w, h, sx, sy, 340f, 470f, 1860f, 1950f, 5f, 20f, 50f, 120f)
+        // ② 按钮行亮度中位数：主页/关卡页(176~180) 有大按钮，牌局(123)/胜利(71) 没有
+        val btnMed = medianBrightness(gray, w, h, sx, sy, 300f, 950f, 1830f, 1960f)
+        if (btnMed > 160f) {
+            // 关卡页的「重新开始」是橙红按钮(0.83)，主页没有(0.00)
+            val orange = ratio(gray, sat, hue, w, h, sx, sy, 340f, 470f, 1860f, 1950f, 5f, 22f, 60f, 120f)
             return if (orange > 0.3f) ScreenKind.LEVEL_SELECT else ScreenKind.HOME
         }
-
-        // ③ 胜利页：顶行空 + 中心暗（被"游戏胜利"深色底覆盖）
-        if (topBright < 0.1f && centerBright < 0.3f) return ScreenKind.WIN
+        // ③ 胜利页：「游戏胜利」深色底，按钮行最暗(71)
+        if (btnMed < 85f) return ScreenKind.WIN
 
         // ④ 其余当牌局
         return ScreenKind.BOARD
