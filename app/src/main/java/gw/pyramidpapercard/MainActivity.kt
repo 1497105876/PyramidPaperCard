@@ -46,6 +46,9 @@ import androidx.compose.ui.unit.sp
 import gw.pyramidpapercard.engine.AutoPlayEngine
 import gw.pyramidpapercard.ui.theme.PyramidPaperCardTheme
 
+/** 构建标识：每次改识别/策略就更新，方便确认用户装的哪一版 */
+const val BUILD_TAG = "r6-bottomfix"
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,6 +93,7 @@ fun StatusCard() {
             Text("无障碍服务：${if (connected) "已连接 ✓" else "未连接 ✗"}", fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text("引擎状态：$phase", fontWeight = FontWeight.Medium)
+            Text("版本：$BUILD_TAG", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF546E7A))
             Text("当前前台包名：$fg", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             Text("截屏尺寸：$capSize", fontSize = 12.sp)
             if (!connected) {

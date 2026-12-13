@@ -122,8 +122,8 @@ class BoardRecognizer(private val templates: RankTemplates) {
         cards.addAll(resolved)
 
         // 底部牌堆
-        val (lr, lp, _) = recognizeAt(gray, sat, hue, w, h, LEFT_X, STOCK_Y, sx, sy)
-        val (rr, rp, _) = recognizeAt(gray, sat, hue, w, h, STOCK_X, STOCK_Y, sx, sy)
+        val (lr, lp, _) = recognizeAt(gray, sat, hue, w, h, LEFT_X, STOCK_Y, sx, sy, bottomMode = true)
+        val (rr, rp, _) = recognizeAt(gray, sat, hue, w, h, STOCK_X, STOCK_Y, sx, sy, bottomMode = true)
         val stock = StockState(
             leftRank = if (lp) lr else -1,
             leftPresent = lp,
@@ -175,18 +175,21 @@ class BoardRecognizer(private val templates: RankTemplates) {
     private fun recognizeAt(
         gray: FloatArray, sat: FloatArray, hue: FloatArray, w: Int, h: Int,
         designCx: Float, designCy: Float, sx: Float, sy: Float,
+        bottomMode: Boolean = false,
     ): Triple<Int, Boolean, Boolean> {
         val cx = designCx * sx
         val cy = designCy * sy
 
-        // ① 判有没有牌：取整个露出牌位的矩形（宽90高120），统计「青色棋盘」像素占比。
-        //    牌面几乎不含青色(实测≤0.09)，空位露出大片青色棋盘(实测0.49~0.74)。
-        //    阈值 0.25，余量很大。比之前的饱和度判据可靠得多。
+        // ① 判有没有牌：取整个露出牌位矩形，统计两类特征
+        //    - cyanRatio 青色棋盘占比：牌面≤0.09、空位≥0.49
+        //    - brightRatio 亮白像素(灰度>200)占比：底部牌=亮白底 0.43~0.57、空槽虚线=0.00
+        //    金字塔牌位用 cyanRatio；底部牌堆额外用 brightRatio 兜底（避免运行时色彩差异误判）。
         val boxX0 = (cx - 45 * sx).toInt()
         val boxY0 = (cy - 60 * sy).toInt()
         val boxW = maxOf(1, (90 * sx).toInt())
         val boxH = maxOf(1, (120 * sy).toInt())
         var cyanCnt = 0
+        var brightCnt = 0
         var boxCnt = 0
         for (yy in boxY0 until boxY0 + boxH) {
             if (yy !in 0 until h) continue
@@ -195,11 +198,19 @@ class BoardRecognizer(private val templates: RankTemplates) {
                 val idx2 = yy * w + xx
                 // 青色: H≈80~105(OpenCV口径), S>40
                 if (hue[idx2] in 80f..105f && sat[idx2] > 40f) cyanCnt++
+                if (gray[idx2] > 200f) brightCnt++
                 boxCnt++
             }
         }
         val cyanRatio = if (boxCnt > 0) cyanCnt.toFloat() / boxCnt else 1f
-        if (cyanRatio > CYAN_EMPTY_RATIO) {
+        val brightRatio = if (boxCnt > 0) brightCnt.toFloat() / boxCnt else 0f
+        val isEmpty = if (bottomMode) {
+            // 底部：亮白占比高就是有牌（0.4+ vs 空槽0），优先采信；否则再按青色判
+            if (brightRatio > 0.2f) false else cyanRatio > CYAN_EMPTY_RATIO
+        } else {
+            cyanRatio > CYAN_EMPTY_RATIO
+        }
+        if (isEmpty) {
             return Triple(-1, false, false) // 空位
         }
 
