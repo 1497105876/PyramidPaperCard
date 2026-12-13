@@ -1,6 +1,7 @@
 *.iml
 .gradle
 /local.properties
+/.workbuddy/
 /.idea/
 /.idea/caches
 /.idea/libraries
