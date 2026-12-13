@@ -21,6 +21,14 @@ data class StockState(
     val rightPresent: Boolean,
 )
 
+/** 单个牌位的识别结果（cyan 仅用于界面诊断） */
+data class Recognized(
+    val rank: Int,
+    val clickable: Boolean,
+    val present: Boolean,
+    val cyan: Float,
+)
+
 /** 一帧完整识别结果 */
 data class BoardState(
     val cards: List<CardSlot>,
@@ -65,6 +73,9 @@ class BoardRecognizer(private val templates: RankTemplates) {
 
         /** 青色棋盘像素占比超过这个值 -> 判为空位（有牌 ≤0.09，空位 ≥0.49） */
         const val CYAN_EMPTY_RATIO = 0.25f
+        // 底部牌堆判空阈值放得更宽：空槽虚线框实测 cyan≈1.0，有牌 ≤0.02。
+        // 宁可把空槽当有牌（识别失败会跳过），也别把有牌判空（会漏点关键配牌）。
+        const val STOCK_EMPTY_CYAN = 0.8f
     }
 
     /** 可点牌的点击坐标比例（外部用） */
@@ -110,7 +121,8 @@ class BoardRecognizer(private val templates: RankTemplates) {
             for (i in 0 until r) {
                 val cx = CX0 + (i - (r - 1) / 2f) * DX
                 val top = TOP0 + (r - 1) * DY
-                val (rank, clickable, present) = recognizeAt(gray, sat, hue, w, h, cx, top, sx, sy)
+                val rr2 = recognizeAt(gray, sat, hue, w, h, cx, top, sx, sy)
+                val rank = rr2.rank; val clickable = rr2.clickable; val present = rr2.present
                 // 点击点用牌上半中心（牌顶 + 露出高度的一半，取 +45 落在牌面内）
                 val tapY = top + 45f
                 cards.add(
@@ -130,13 +142,13 @@ class BoardRecognizer(private val templates: RankTemplates) {
 
         // 底部牌堆
         // 底部牌堆：判空框用中心 y(STOCK_Y)，点数采样用牌顶(STOCK_TOP)
-        val (lr, lp, _) = recognizeAt(gray, sat, hue, w, h, LEFT_X, STOCK_TOP, sx, sy, bottomMode = true)
-        val (rr, rp, _) = recognizeAt(gray, sat, hue, w, h, STOCK_X, STOCK_TOP, sx, sy, bottomMode = true)
+        val rl = recognizeAt(gray, sat, hue, w, h, LEFT_X, STOCK_TOP, sx, sy, bottomMode = true)
+        val rrStock = recognizeAt(gray, sat, hue, w, h, STOCK_X, STOCK_TOP, sx, sy, bottomMode = true)
         val stock = StockState(
-            leftRank = if (lp) lr else -1,
-            leftPresent = lp,
-            rightRank = if (rp) rr else -1,
-            rightPresent = rp,
+            leftRank = if (rl.present) rl.rank else -1,
+            leftPresent = rl.present,
+            rightRank = if (rrStock.present) rrStock.rank else -1,
+            rightPresent = rrStock.present,
         )
 
         val presentCount = cards.count { it.present }
@@ -149,6 +161,9 @@ class BoardRecognizer(private val templates: RankTemplates) {
             append(if (stock.leftPresent) templates.symbol(stock.leftRank) else "空")
             append(" / 牌堆顶 ")
             append(if (stock.rightPresent) templates.symbol(stock.rightRank) else "空")
+            // 诊断：底部两格的青色占比（>0.25 判空）
+            append("\n底cy: ")
+            append("%.2f".format(rl.cyan)).append("/").append("%.2f".format(rrStock.cyan))
         }
         return BoardState(cards, stock, summary)
     }
@@ -184,20 +199,17 @@ class BoardRecognizer(private val templates: RankTemplates) {
         gray: FloatArray, sat: FloatArray, hue: FloatArray, w: Int, h: Int,
         designCx: Float, designTop: Float, sx: Float, sy: Float,
         bottomMode: Boolean = false,
-    ): Triple<Int, Boolean, Boolean> {
+    ): Recognized {
         val cx = designCx * sx
         val top = designTop * sy
 
-        // ① 判有没有牌：取整个露出牌位矩形（牌顶起 90x120），统计两类特征
-        //    - cyanRatio 青色棋盘占比：牌面≤0.09、空位≥0.49
-        //    - brightRatio 亮白像素(灰度>200)占比：底部牌=亮白底 0.43~0.57、空槽虚线=0.00
-        //    金字塔牌位用 cyanRatio；底部牌堆额外用 brightRatio 兜底（避免运行时色彩差异误判）。
+        // ① 判有没有牌：看「青色棋盘像素占比」。色相/饱和度是相对量，不受位图整体亮度影响，
+        //    比「亮白灰度>200」这种绝对阈值可靠得多（后者会因截屏位图偏暗而全部误判为空）。
         val boxX0 = (cx - 45 * sx).toInt()
         val boxY0 = top.toInt()
         val boxW = maxOf(1, (90 * sx).toInt())
         val boxH = maxOf(1, (120 * sy).toInt())
         var cyanCnt = 0
-        var brightCnt = 0
         var boxCnt = 0
         for (yy in boxY0 until boxY0 + boxH) {
             if (yy !in 0 until h) continue
@@ -206,20 +218,13 @@ class BoardRecognizer(private val templates: RankTemplates) {
                 val idx2 = yy * w + xx
                 // 青色: H≈80~105(OpenCV口径), S>40
                 if (hue[idx2] in 80f..105f && sat[idx2] > 40f) cyanCnt++
-                if (gray[idx2] > 200f) brightCnt++
                 boxCnt++
             }
         }
         val cyanRatio = if (boxCnt > 0) cyanCnt.toFloat() / boxCnt else 1f
-        val brightRatio = if (boxCnt > 0) brightCnt.toFloat() / boxCnt else 0f
-        val isEmpty = if (bottomMode) {
-            // 底部：亮白占比高就是有牌（0.4+ vs 空槽0），优先采信；否则再按青色判
-            if (brightRatio > 0.2f) false else cyanRatio > CYAN_EMPTY_RATIO
-        } else {
-            cyanRatio > CYAN_EMPTY_RATIO
-        }
-        if (isEmpty) {
-            return Triple(-1, false, false) // 空位
+        val emptyThreshold = if (bottomMode) STOCK_EMPTY_CYAN else CYAN_EMPTY_RATIO
+        if (cyanRatio > emptyThreshold) {
+            return Recognized(-1, false, false, cyanRatio)
         }
 
         // ② 切点数小图(拍顶左上角) -> 墨量 -> 识别。可点性后面用拓扑重算，这里先占位。
@@ -239,6 +244,6 @@ class BoardRecognizer(private val templates: RankTemplates) {
         }
         val ink = templates.toInk(grayPatch)
         val rank = templates.recognize(ink)
-        return Triple(rank, false, true)
+        return Recognized(rank, false, true, cyanRatio)
     }
 }

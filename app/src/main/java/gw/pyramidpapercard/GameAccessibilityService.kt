@@ -46,11 +46,12 @@ class GameAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 记录当前前台包名，界面上显示，方便确认切到的是不是目标游戏
-        event?.packageName?.toString()?.let { pkg ->
-            if (pkg != ServiceHolder.foregroundPackage.value) {
-                ServiceHolder.foregroundPackage.value = pkg
-            }
+        // 记录当前前台包名，界面上显示，方便确认切到的是不是目标游戏。
+        // 跳过自己（悬浮窗会触发事件把包名覆盖成自己的，导致目标包名过滤把游戏挡掉）。
+        val pkg = event?.packageName?.toString() ?: return
+        if (pkg == packageName) return
+        if (pkg != ServiceHolder.foregroundPackage.value) {
+            ServiceHolder.foregroundPackage.value = pkg
         }
     }
 
