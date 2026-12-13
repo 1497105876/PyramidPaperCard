@@ -22,8 +22,8 @@ object ServiceHolder {
     // ===== 引擎参数 =====
     /** 每步间隔：点击后等多久截下一帧。takeScreenshot 有系统限频，别调太小 */
     val stepDelayMs = mutableStateOf(150L)
-    /** 连续翻牌这么多次没有消除 -> 死局 */
-    val flipStuckLimit = mutableStateOf(30)
+    /** 连续翻牌这么多次没有消除 -> 判死局（牌堆一轮24张、可循环3次，留足余量） */
+    val flipStuckLimit = mutableStateOf(45)
     /** 配对两次点击间隔（等选中动画） */
     val pairTapGapMs = mutableStateOf(450L)
     /** 通关/死局后自动重开 */

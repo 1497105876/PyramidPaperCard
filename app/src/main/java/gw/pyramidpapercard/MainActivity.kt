@@ -47,7 +47,7 @@ import gw.pyramidpapercard.engine.AutoPlayEngine
 import gw.pyramidpapercard.ui.theme.PyramidPaperCardTheme
 
 /** 构建标识：每次改识别/策略就更新，方便确认用户装的哪一版 */
-const val BUILD_TAG = "r8-cyanfix"
+const val BUILD_TAG = "r9-flow"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -34,6 +34,7 @@ data class BoardState(
     val cards: List<CardSlot>,
     val stock: StockState,
     val summary: String,
+    val screen: ScreenKind = ScreenKind.BOARD,
 )
 
 /**
@@ -151,9 +152,11 @@ class BoardRecognizer(private val templates: RankTemplates) {
             rightPresent = rrStock.present,
         )
 
+        val screen = UiDetector.detect(gray, sat, hue, w, h, sx, sy)
         val presentCount = cards.count { it.present }
         val clickableCards = cards.filter { it.present && it.clickable }
         val summary = buildString {
+            append("[${screen.name}] ")
             append("牌 ${presentCount}/28  可点 ${clickableCards.size}\n")
             append("可点: ")
             append(clickableCards.joinToString(" ") { "${templates.symbol(it.rank)}@${it.row}.${it.idx}" })
@@ -165,7 +168,7 @@ class BoardRecognizer(private val templates: RankTemplates) {
             append("\n底cy: ")
             append("%.2f".format(rl.cyan)).append("/").append("%.2f".format(rrStock.cyan))
         }
-        return BoardState(cards, stock, summary)
+        return BoardState(cards, stock, summary, screen)
     }
 
     /**

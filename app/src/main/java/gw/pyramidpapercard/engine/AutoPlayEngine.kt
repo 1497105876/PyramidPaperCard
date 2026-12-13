@@ -3,6 +3,8 @@ package gw.pyramidpapercard.engine
 import android.graphics.Bitmap
 import gw.pyramidpapercard.GameAccessibilityService
 import gw.pyramidpapercard.ServiceHolder
+import gw.pyramidpapercard.recognition.ScreenKind
+import gw.pyramidpapercard.recognition.UiDetector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -121,6 +123,37 @@ class AutoPlayEngine(
         ServiceHolder.lastScreenState.value = state.summary
         ServiceHolder.frameVersion.value++
 
+        // ===== 界面状态机：不在牌局就按界面类型点对应按钮，一帧一个动作 =====
+        when (state.screen) {
+            ScreenKind.CONFIRM -> {
+                tapDesign(service, UiDetector.YES_X, UiDetector.YES_Y, w, h)
+                ServiceHolder.log("弹窗确认 → 点「是」")
+                delay(ServiceHolder.restartDelayMs.value)
+                resetRoundState()
+                return
+            }
+            ScreenKind.LEVEL_SELECT -> {
+                tapDesign(service, UiDetector.RESTART_X, UiDetector.RESTART_Y, w, h)
+                ServiceHolder.log("关卡页 → 点「重新开始」")
+                delay(ServiceHolder.restartDelayMs.value)
+                return
+            }
+            ScreenKind.HOME -> {
+                tapDesign(service, UiDetector.PLAY_X, UiDetector.PLAY_Y, w, h)
+                ServiceHolder.log("主页 → 点「开始游戏」")
+                delay(ServiceHolder.restartDelayMs.value)
+                resetRoundState()
+                return
+            }
+            ScreenKind.WIN -> {
+                tapDesign(service, UiDetector.EXIT_X, UiDetector.EXIT_Y, w, h)
+                ServiceHolder.log("胜利页 → 点右下角退出")
+                delay(ServiceHolder.restartDelayMs.value)
+                return
+            }
+            else -> { /* 牌局，继续下面逻辑 */ }
+        }
+
         // 进展追踪：牌数比上帧少了 = 有消除，清零卡住计数
         val present = state.cards.count { it.present }
         if (lastPresent >= 0 && present < lastPresent) {
@@ -128,24 +161,27 @@ class AutoPlayEngine(
         }
         lastPresent = present
 
-        // 通关检测
+        // 通关兜底（若界面识别没认成 WIN，牌全没了也当通关）
         if (present == 0) {
             clearedRounds++
-            ServiceHolder.log("通关！第 $clearedRounds 局清空，自动开下一局")
+            ServiceHolder.log("通关！第 $clearedRounds 局清空，点退出开下一局")
             if (autoRestart) {
-                restart(service, w, h)
+                tapDesign(service, UiDetector.EXIT_X, UiDetector.EXIT_Y, w, h)
+                delay(ServiceHolder.restartDelayMs.value)
+                resetRoundState()
             } else {
                 stop()
             }
             return
         }
 
-        // 死局检测：连续翻牌太久没进展
+        // 死局检测：连续翻牌太久没进展 → 点右下角退出，走「重新开始→是」
         if (noProgressFlips >= flipStuckLimit) {
-            ServiceHolder.log("卡住（连续翻牌 $noProgressFlips 次无消除），重开")
+            ServiceHolder.log("死局（连续翻牌 $noProgressFlips 次无消除）→ 点右下角退出")
             if (autoRestart) {
-                noProgressFlips = 0
-                restart(service, w, h)
+                tapDesign(service, UiDetector.EXIT_X, UiDetector.EXIT_Y, w, h)
+                delay(ServiceHolder.restartDelayMs.value)
+                resetRoundState()
             } else {
                 stop()
             }
@@ -184,24 +220,23 @@ class AutoPlayEngine(
                 }
                 ServiceHolder.log("第 $steps 步：${move.note}（连续 $noProgressFlips）")
             }
-            Move.Type.RESTART -> restart(service, w, h)
+            Move.Type.RESTART -> {
+                tapDesign(service, UiDetector.EXIT_X, UiDetector.EXIT_Y, w, h)
+                delay(ServiceHolder.restartDelayMs.value)
+                resetRoundState()
+            }
             Move.Type.NONE -> { /* 等等看 */ }
         }
     }
 
-    /** 重开：点右上角重开按钮 */
-    private suspend fun restart(service: GameAccessibilityService, w: Int, h: Int) {
-        phase = Phase.RESTARTING
-        publishState()
-        val rx = ServiceHolder.restartBtnX.value
-        val ry = ServiceHolder.restartBtnY.value
-        service.tapAsync(rx, ry, w, h)
-        delay(ServiceHolder.restartDelayMs.value)
+    /** 按设计坐标点击（如按钮），自动换算成屏幕比例 */
+    private suspend fun tapDesign(service: GameAccessibilityService, dx: Float, dy: Float, w: Int, h: Int): Boolean =
+        service.tapAsync(dx / UiDetector.DESIGN_W, dy / UiDetector.DESIGN_H, w, h)
+
+    /** 新一局开始后重置局内统计 */
+    private fun resetRoundState() {
         noProgressFlips = 0
         lastPresent = -1
-        phase = Phase.PLAYING
-        publishState()
-        ServiceHolder.log("已重开")
     }
 
     private fun publishState() {
