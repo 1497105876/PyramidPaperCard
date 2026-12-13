@@ -34,7 +34,7 @@ class RankTemplates(context: Context) {
             val bmp = try {
                 BitmapFactory.decodeStream(am.open("templates/$f"))
             } catch (_: Exception) { null } ?: continue
-            banks.getOrPut(rank) { mutableListOf() }.add(toInk(bmp, normalized = true))
+            banks.getOrPut(rank) { mutableListOf() }.add(loadTemplate(bmp))
             bmp.recycle()
         }
     }
@@ -58,20 +58,31 @@ class RankTemplates(context: Context) {
         return out
     }
 
-    private fun toInk(bmp: Bitmap, normalized: Boolean): FloatArray {
+    /**
+     * 加载模板图。模板存的是「原始墨量灰度图」，笔划处灰度高(255)，
+     * 这里直接读灰度当墨量并归一化，不再减底色。
+     * 实时截图走 toInk（减底色后笔划为正），二者口径统一成「笔划为正」。
+     */
+    private fun loadTemplate(bmp: Bitmap): FloatArray {
         val w = bmp.width
         val h = bmp.height
-        val gray = FloatArray(w * h)
+        val out = FloatArray(w * h)
         val px = IntArray(w * h)
         bmp.getPixels(px, 0, w, 0, 0, w, h)
+        var sum = 0f
         for (i in px.indices) {
             val c = px[i]
             val r = (c shr 16) and 0xFF
             val g = (c shr 8) and 0xFF
             val b = c and 0xFF
-            gray[i] = (0.299f * r + 0.587f * g + 0.114f * b)
+            val gray = 0.299f * r + 0.587f * g + 0.114f * b
+            // 模板存的是「墨量=255 表示笔划最强」，这里还原成墨量
+            val ink = maxOf(0f, gray)
+            out[i] = ink
+            sum += ink
         }
-        return toInk(gray, w, h, normalized)
+        if (sum > 0f) for (i in out.indices) out[i] /= sum
+        return out
     }
 
     /** 归一化互相关，允许 ±3 像素平移 */
