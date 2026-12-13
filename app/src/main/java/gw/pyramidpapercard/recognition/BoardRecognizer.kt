@@ -108,6 +108,12 @@ class BoardRecognizer(private val templates: RankTemplates) {
             }
         }
 
+        // 可点性用金字塔拓扑规则重算：一张牌可点 ⟺ 压在它下面的两张牌都没了。
+        // 不依赖底色亮度（消牌后露出来的牌颜色会变，亮度判据会失效）。
+        val resolved = applyTopologyClickable(cards)
+        cards.clear()
+        cards.addAll(resolved)
+
         // 底部牌堆
         val (lr, lp, _) = recognizeAt(gray, sat, w, h, LEFT_X, STOCK_Y, sx, sy)
         val (rr, rp, _) = recognizeAt(gray, sat, w, h, STOCK_X, STOCK_Y, sx, sy)
@@ -130,6 +136,29 @@ class BoardRecognizer(private val templates: RankTemplates) {
     }
 
     /**
+     * 用金字塔拓扑规则重算可点性。
+     * 第 row 行第 idx 张牌，压在它下面的是第 (row+1) 行的第 idx 和 (idx+1) 张。
+     * 只有这两张都不在场（已消除），它才露出来可点；最底行 row=7 恒可点。
+     * 这样不依赖底色——消牌后露出的牌颜色会变，亮度判据不可靠。
+     */
+    private fun applyTopologyClickable(cards: MutableList<CardSlot>): List<CardSlot> {
+        val byPos = HashMap<Pair<Int, Int>, CardSlot>()
+        for (c in cards) byPos[c.row to c.idx] = c
+        return cards.map { c ->
+            val clickable = if (c.row == 7 || !c.present) {
+                c.present // 底行可点；不在场的牌无所谓
+            } else {
+                val belowL = byPos[(c.row + 1) to c.idx]
+                val belowR = byPos[(c.row + 1) to (c.idx + 1)]
+                val lGone = belowL == null || !belowL.present
+                val rGone = belowR == null || !belowR.present
+                lGone && rGone
+            }
+            c.copy(clickable = clickable)
+        }
+    }
+
+    /**
      * 在某个牌位识别点数、可点性、是否存在。
      * 返回 Triple(rank, clickable, present)
      */
@@ -140,49 +169,35 @@ class BoardRecognizer(private val templates: RankTemplates) {
         val cx = designCx * sx
         val cy = designCy * sy
 
-        // ① 先判断牌位有没有牌：取牌中心偏上一小块，看饱和度
-        //    灰牌/白牌低饱和，空位是青色棋盘高饱和
-        var satSum = 0f
-        var satCnt = 0
-        val testX0 = (cx - 25 * sx).toInt()
-        val testY0 = (cy - 25 * sy).toInt()
-        for (yy in testY0 until (testY0 + (50 * sy).toInt())) {
-            if (yy !in 0 until h) continue
-            for (xx in testX0 until (testX0 + (50 * sx).toInt())) {
-                if (xx !in 0 until w) continue
-                satSum += sat[yy * w + xx]
-                satCnt++
-            }
-        }
-        val avgSat = if (satCnt > 0) satSum / satCnt else 255f
-        if (avgSat > CARD_SAT_MAX) {
-            return Triple(-1, false, false) // 空位
-        }
-
-        // ② 切点数小图 -> 墨量 -> 识别
+        // ① 切点数小图。点数区在牌左上角，是纯底色，不含有底行那种彩色漩涡。
+        //    用它的「饱和度中位数」判有没有牌：牌=低饱和(青灰/米白)，空位=青色棋盘高饱和。
         val x0 = (cx + RX * sx).toInt()
         val y0 = (cy + RY * sy).toInt()
         val sampleW = (RW * sx).toInt()
         val sampleH = (RH * sy).toInt()
         val grayPatch = FloatArray(templates.tw * templates.th)
+        val satPatch = FloatArray(templates.tw * templates.th)
         var idx = 0
-        var bgTop = 0f
         for (yy in 0 until templates.th) {
             val py = y0 + (yy * sampleH / templates.th)
             for (xx in 0 until templates.tw) {
                 val px2 = x0 + (xx * sampleW / templates.tw)
-                val g = if (py in 0 until h && px2 in 0 until w) gray[py * w + px2] else 255f
-                grayPatch[idx++] = g
+                val inBounds = py in 0 until h && px2 in 0 until w
+                grayPatch[idx] = if (inBounds) gray[py * w + px2] else 255f
+                satPatch[idx] = if (inBounds) sat[py * w + px2] else 255f
+                idx++
             }
         }
-        // 底色分位（用于判断可点）
-        val sorted = grayPatch.clone()
-        java.util.Arrays.sort(sorted)
-        bgTop = sorted[(sorted.size * 82) / 100]
+        val satSorted = satPatch.clone()
+        java.util.Arrays.sort(satSorted)
+        val medianSat = satSorted[satSorted.size / 2]
+        if (medianSat > CARD_SAT_MAX) {
+            return Triple(-1, false, false) // 空位
+        }
 
+        // ② 点数小图 -> 墨量 -> 识别。可点性后面用拓扑规则重算，这里先给个占位。
         val ink = templates.toInk(grayPatch, templates.tw, templates.th, normalized = true)
         val rank = templates.recognize(ink)
-        val clickable = bgTop >= LIGHT_BG_MIN
-        return Triple(rank, clickable, true)
+        return Triple(rank, false, true)
     }
 }

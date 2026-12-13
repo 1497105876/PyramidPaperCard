@@ -44,6 +44,11 @@ class AutoPlayEngine(
         get() = ServiceHolder.flipStuckLimit.value
         set(v) { ServiceHolder.flipStuckLimit.value = v }
 
+    /** 配对时两次点击的间隔：要等游戏的选中动画走完，否则第二张被吞 */
+    var pairTapGapMs: Long
+        get() = ServiceHolder.pairTapGapMs.value
+        set(v) { ServiceHolder.pairTapGapMs.value = v }
+
     var autoRestart: Boolean
         get() = ServiceHolder.autoRestart.value
         set(v) { ServiceHolder.autoRestart.value = v }
@@ -153,11 +158,13 @@ class AutoPlayEngine(
                 if (move.slots.size == 2) {
                     val a = move.slots[0]
                     val b = move.slots[1]
+                    // 点第一张 -> 等游戏选中动画走完 -> 再点第二张。
+                    // 间隔太短(之前90ms)第二下会被游戏的选中动画吞掉，表现为"只点一张"。
                     val ok1 = service.tapAsync(a.xRatio, a.yRatio, w, h)
-                    delay(90)
+                    delay(pairTapGapMs)
                     val ok2 = service.tapAsync(b.xRatio, b.yRatio, w, h)
                     if (ok1 && ok2) steps++
-                    ServiceHolder.log("第 $steps 步：${move.note}")
+                    ServiceHolder.log("第 $steps 步：${move.note}（点 ${a.rank}@${a.row},${a.idx} + ${b.rank}@${b.row},${b.idx}；手势 ok=$ok1/$ok2）")
                 }
             }
             Move.Type.SINGLE_K -> {

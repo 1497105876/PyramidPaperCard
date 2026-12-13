@@ -24,6 +24,8 @@ object ServiceHolder {
     val stepDelayMs = mutableStateOf(150L)
     /** 连续翻牌这么多次没有消除 -> 死局 */
     val flipStuckLimit = mutableStateOf(30)
+    /** 配对两次点击间隔（等选中动画） */
+    val pairTapGapMs = mutableStateOf(450L)
     /** 通关/死局后自动重开 */
     val autoRestart = mutableStateOf(true)
     /** 重开点击后的等待（动画时间） */
