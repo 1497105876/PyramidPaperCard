@@ -42,19 +42,24 @@ class BoardRecognizer(private val templates: RankTemplates) {
         const val DESIGN_H = 2712f
 
         const val CX0 = 614f      // 顶行(第1行)牌中心 x
-        const val Y0 = 878f       // 第1行牌中心 y
         const val DX = 116f       // 同行相邻牌中心间距
-        const val DY = 91.3f      // 行间距
 
-        const val RX = -42        // 点数小图相对牌中心偏移
-        const val RY = -40
-        const val RW = 44
-        const val RH = 46
+        // 用「牌顶 y」定位（比牌中心稳：不同行露出高度不同，中心会漂）
+        // 实测：所有图底行牌 top=1390，行距 92 -> TOP0 = 1390 - 6*92 = 838
+        const val TOP0 = 838f     // 第1行牌顶 y
+        const val DY = 92f        // 行间距（牌顶到牌顶）
 
-        // 底部牌堆（设计坐标）
+        // 点数采样框：相对牌顶左上角 (6,3) 处，40x44 原分辨率（不缩放，保细节）
+        const val RX = -39        // 相对牌中心 x 的偏移 = -45+6
+        const val RY_TOP = 3      // 相对牌顶 y 的偏移
+        const val RW = 40
+        const val RH = 44
+
+        // 底部牌堆（设计坐标，牌顶 y=1755）
         const val LEFT_X = 420f
         const val STOCK_X = 802f
-        const val STOCK_Y = 1816f
+        const val STOCK_Y = 1816f   // 底部牌中心 y（判空框用）
+        const val STOCK_TOP = 1755f // 底部牌顶 y（点数采样用）
         const val FLIP_X = 610f   // « 翻牌按钮
         const val FLIP_Y = 1816f
 
@@ -104,12 +109,14 @@ class BoardRecognizer(private val templates: RankTemplates) {
         for (r in 1..7) {
             for (i in 0 until r) {
                 val cx = CX0 + (i - (r - 1) / 2f) * DX
-                val cy = Y0 + (r - 1) * DY
-                val (rank, clickable, present) = recognizeAt(gray, sat, hue, w, h, cx, cy, sx, sy)
+                val top = TOP0 + (r - 1) * DY
+                val (rank, clickable, present) = recognizeAt(gray, sat, hue, w, h, cx, top, sx, sy)
+                // 点击点用牌上半中心（牌顶 + 露出高度的一半，取 +45 落在牌面内）
+                val tapY = top + 45f
                 cards.add(
                     CardSlot(
                         row = r, idx = i, rank = rank, clickable = clickable, present = present,
-                        xRatio = cx / DESIGN_W, yRatio = cy / DESIGN_H,
+                        xRatio = cx / DESIGN_W, yRatio = tapY / DESIGN_H,
                     )
                 )
             }
@@ -122,8 +129,9 @@ class BoardRecognizer(private val templates: RankTemplates) {
         cards.addAll(resolved)
 
         // 底部牌堆
-        val (lr, lp, _) = recognizeAt(gray, sat, hue, w, h, LEFT_X, STOCK_Y, sx, sy, bottomMode = true)
-        val (rr, rp, _) = recognizeAt(gray, sat, hue, w, h, STOCK_X, STOCK_Y, sx, sy, bottomMode = true)
+        // 底部牌堆：判空框用中心 y(STOCK_Y)，点数采样用牌顶(STOCK_TOP)
+        val (lr, lp, _) = recognizeAt(gray, sat, hue, w, h, LEFT_X, STOCK_TOP, sx, sy, bottomMode = true)
+        val (rr, rp, _) = recognizeAt(gray, sat, hue, w, h, STOCK_X, STOCK_TOP, sx, sy, bottomMode = true)
         val stock = StockState(
             leftRank = if (lp) lr else -1,
             leftPresent = lp,
@@ -174,18 +182,18 @@ class BoardRecognizer(private val templates: RankTemplates) {
      */
     private fun recognizeAt(
         gray: FloatArray, sat: FloatArray, hue: FloatArray, w: Int, h: Int,
-        designCx: Float, designCy: Float, sx: Float, sy: Float,
+        designCx: Float, designTop: Float, sx: Float, sy: Float,
         bottomMode: Boolean = false,
     ): Triple<Int, Boolean, Boolean> {
         val cx = designCx * sx
-        val cy = designCy * sy
+        val top = designTop * sy
 
-        // ① 判有没有牌：取整个露出牌位矩形，统计两类特征
+        // ① 判有没有牌：取整个露出牌位矩形（牌顶起 90x120），统计两类特征
         //    - cyanRatio 青色棋盘占比：牌面≤0.09、空位≥0.49
         //    - brightRatio 亮白像素(灰度>200)占比：底部牌=亮白底 0.43~0.57、空槽虚线=0.00
         //    金字塔牌位用 cyanRatio；底部牌堆额外用 brightRatio 兜底（避免运行时色彩差异误判）。
         val boxX0 = (cx - 45 * sx).toInt()
-        val boxY0 = (cy - 60 * sy).toInt()
+        val boxY0 = top.toInt()
         val boxW = maxOf(1, (90 * sx).toInt())
         val boxH = maxOf(1, (120 * sy).toInt())
         var cyanCnt = 0
@@ -214,9 +222,10 @@ class BoardRecognizer(private val templates: RankTemplates) {
             return Triple(-1, false, false) // 空位
         }
 
-        // ② 切点数小图(牌左上角) -> 墨量 -> 识别。可点性后面用拓扑规则重算，这里先占位。
+        // ② 切点数小图(拍顶左上角) -> 墨量 -> 识别。可点性后面用拓扑重算，这里先占位。
+        //    采样框 40x44 原分辨率(sx=1时逐像素,不缩放)，保住字形细节，A/4 不再混。
         val x0 = (cx + RX * sx).toInt()
-        val y0 = (cy + RY * sy).toInt()
+        val y0 = (top + RY_TOP * sy).toInt()
         val sampleW = (RW * sx).toInt()
         val sampleH = (RH * sy).toInt()
         val grayPatch = FloatArray(templates.tw * templates.th)
@@ -228,7 +237,7 @@ class BoardRecognizer(private val templates: RankTemplates) {
                 grayPatch[idx++] = if (py in 0 until h && px2 in 0 until w) gray[py * w + px2] else 255f
             }
         }
-        val ink = templates.toInk(grayPatch, templates.tw, templates.th, normalized = true)
+        val ink = templates.toInk(grayPatch)
         val rank = templates.recognize(ink)
         return Triple(rank, false, true)
     }

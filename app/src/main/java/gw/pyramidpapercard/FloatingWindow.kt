@@ -83,9 +83,9 @@ class FloatingWindow(private val service: Context) {
                 if (running) Color.rgb(198, 40, 40) else Color.rgb(46, 125, 50)
             )
             statusText?.text = buildString {
-                append("状态：${ServiceHolder.enginePhase.value}\n")
+                append("[$BUILD_TAG] ${ServiceHolder.enginePhase.value}\n")
                 append("识别：${ServiceHolder.lastScreenState.value}\n")
-                append("包名：${shortPkg(ServiceHolder.foregroundPackage.value)}")
+                append("截屏：${ServiceHolder.lastCaptureSize.value} 包名：${shortPkg(ServiceHolder.foregroundPackage.value)}")
             }
         }
     }
