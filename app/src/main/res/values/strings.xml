@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">金字塔纸牌自动玩</string>
+    <string name="a11y_description">截屏识别金字塔纸牌并自动配对消除。全程本地运行，不联网、不上传。</string>
+</resources>
