@@ -2,6 +2,8 @@
 
 一个纯本地的 Android 小工具：靠无障碍服务截屏，模板匹配认出金字塔纸牌，再用启发式策略决定每一步点哪张，自动把 Pyramid Solitaire 一局局打完。不联网、不上传任何数据。
 
+> **下载安装包**：[Releases](https://github.com/1497105876/PyramidPaperCard/releases)（v1.0.0 为签名的正式包，要求 Android 16 / API 36 及以上）
+
 ## 功能
 
 - **自动识别**：无障碍截屏后按像素比例切牌位，用 13 类点数模板做匹配，A~K 全部分得开
