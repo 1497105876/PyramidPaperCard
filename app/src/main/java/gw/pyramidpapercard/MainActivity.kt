@@ -49,6 +49,8 @@ import gw.pyramidpapercard.ui.theme.PyramidPaperCardTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 先预加载点数模板，避免下面 MainScreen 访问 engine 时服务还没连上导致闪退
+        EngineHolder.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             PyramidPaperCardTheme { MainScreen() }

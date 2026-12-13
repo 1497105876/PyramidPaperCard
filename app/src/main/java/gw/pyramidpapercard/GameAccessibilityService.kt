@@ -27,6 +27,8 @@ class GameAccessibilityService : AccessibilityService() {
         }
         ServiceHolder.service = this
         ServiceHolder.connected.value = true
+        // 模板预加载（若 App 还没打开过也能工作）
+        try { EngineHolder.init(this) } catch (e: Exception) { Log.e(TAG, "模板加载失败", e) }
         Log.i(TAG, "无障碍服务已连接")
 
         // 服务一连上就创建并显示悬浮窗（TYPE_ACCESSIBILITY_OVERLAY 不需要额外权限）
